@@ -87,6 +87,10 @@ export interface Settings {
 	history: HistoryEntry[];
 	ratings: Rating[];
 	saveBehavior: 'addToObsidian' | 'saveFile' | 'copyToClipboard';
+	quickClipMode: 'popup' | 'direct';
+	showClipNotifications: boolean;
+	batchClipMode: 'separate' | 'combined';
+	batchProcessingDelay: number;
 }
 
 export interface ModelConfig {
@@ -126,4 +130,19 @@ export interface ConversationMetadata {
 export interface Footnote {
 	url: string;
 	text: string;
+}
+
+export interface BatchClipResult {
+	tabId: number;
+	url: string;
+	title?: string;
+	success: boolean;
+	error?: string;
+}
+
+export interface BatchClipProgress {
+	total: number;
+	completed: number;
+	failed: number;
+	results: BatchClipResult[];
 }

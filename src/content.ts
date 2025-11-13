@@ -386,9 +386,48 @@ declare global {
 					sendResponse({ success: false, error: error instanceof Error ? error.message : 'Unknown error' });
 				});
 			return true;
+		} else if (request.action === "showClipFeedback") {
+			showClipFeedback(request.success);
+			sendResponse({ success: true });
+			return true;
 		}
 		return true;
 	});
+
+	function showClipFeedback(success: boolean) {
+		// Create a temporary overlay with colored border
+		const overlay = document.createElement('div');
+		overlay.id = 'obsidian-clip-feedback';
+		overlay.style.cssText = `
+			position: fixed;
+			top: 0;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			border: 4px solid ${success ? '#4ade80' : '#ef4444'};
+			pointer-events: none;
+			z-index: 2147483647;
+			animation: obsidian-clip-flash 0.6s ease-out;
+		`;
+
+		// Add keyframe animation
+		const style = document.createElement('style');
+		style.textContent = `
+			@keyframes obsidian-clip-flash {
+				0% { opacity: 1; }
+				100% { opacity: 0; }
+			}
+		`;
+		document.head.appendChild(style);
+
+		document.body.appendChild(overlay);
+
+		// Remove after animation
+		setTimeout(() => {
+			overlay.remove();
+			style.remove();
+		}, 600);
+	}
 
 	function extractContentBySelector(selector: string, attribute?: string, extractHtml: boolean = false): string | string[] {
 		try {

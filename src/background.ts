@@ -3,6 +3,13 @@ import { detectBrowser } from './utils/browser-detection';
 import { updateCurrentActiveTab, isValidUrl, isBlankPage } from './utils/active-tab-manager';
 import { TextHighlightData } from './utils/highlighter';
 import { debounce } from './utils/debounce';
+import { loadSettings, generalSettings, incrementStat } from './utils/storage-utils';
+import { loadTemplates } from './managers/template-manager';
+import { extractPageContent, initializePageContent } from './utils/content-extractor';
+import { compileTemplate } from './utils/template-compiler';
+import { generateFrontmatter, saveToObsidian } from './utils/obsidian-note-creator';
+import { Template } from './types/types';
+import { getAllClippableTabs, batchClipAllTabs } from './utils/batch-processor';
 
 let sidePanelOpenWindows: Set<number> = new Set();
 let highlighterModeState: { [tabId: number]: boolean } = {};
@@ -358,6 +365,32 @@ browser.runtime.onMessage.addListener((request: unknown, sender: browser.Runtime
 			}
 		}
 
+		if (typedRequest.action === "getAllClippableTabs") {
+			getAllClippableTabs().then((tabs) => {
+				sendResponse({ success: true, tabs });
+			}).catch((error) => {
+				console.error('Error getting clippable tabs:', error);
+				sendResponse({
+					success: false,
+					error: error instanceof Error ? error.message : String(error)
+				});
+			});
+			return true;
+		}
+
+		if (typedRequest.action === "batchClipAllTabs") {
+			batchClipAllTabs(true).then((progress) => {
+				sendResponse({ success: true, progress });
+			}).catch((error) => {
+				console.error('Error batch clipping tabs:', error);
+				sendResponse({
+					success: false,
+					error: error instanceof Error ? error.message : String(error)
+				});
+			});
+			return true;
+		}
+
 		// For other actions that use sendResponse
 		if (typedRequest.action === "extractContent" || 
 			typedRequest.action === "ensureContentScriptLoaded" ||
@@ -372,15 +405,39 @@ browser.runtime.onMessage.addListener((request: unknown, sender: browser.Runtime
 
 browser.commands.onCommand.addListener(async (command, tab) => {
 	if (command === 'quick_clip') {
-		browser.tabs.query({active: true, currentWindow: true}).then((tabs) => {
-			if (tabs[0]?.id) {
-				browser.action.openPopup();
-				setTimeout(() => {
-					browser.runtime.sendMessage({action: "triggerQuickClip"})
-						.catch(error => console.error("Failed to send quick clip message:", error));
-				}, 500);
-			}
-		});
+		await loadSettings();
+
+		if (generalSettings.quickClipMode === 'direct') {
+			// Direct clip without opening popup
+			browser.tabs.query({active: true, currentWindow: true}).then(async (tabs) => {
+				if (tabs[0]?.id) {
+					try {
+						await performDirectClip(tabs[0].id, generalSettings.showClipNotifications);
+					} catch (error) {
+						console.error('Quick clip failed:', error);
+					}
+				}
+			});
+		} else {
+			// Original behavior: open popup then auto-clip
+			browser.tabs.query({active: true, currentWindow: true}).then((tabs) => {
+				if (tabs[0]?.id) {
+					browser.action.openPopup();
+					setTimeout(() => {
+						browser.runtime.sendMessage({action: "triggerQuickClip"})
+							.catch(error => console.error("Failed to send quick clip message:", error));
+					}, 500);
+				}
+			});
+		}
+	}
+	if (command === 'batch_clip_all') {
+		// Batch clip all tabs in current window
+		try {
+			await batchClipAllTabs(true);
+		} catch (error) {
+			console.error('Batch clip all failed:', error);
+		}
 	}
 	if (command === "toggle_highlighter" && tab && tab.id) {
 		await ensureContentScriptLoadedInBackground(tab.id);
@@ -424,6 +481,16 @@ const debouncedUpdateContextMenu = debounce(async (tabId: number) => {
 					id: "open-obsidian-clipper",
 					title: "Save this page",
 					contexts: ["page", "selection", "image", "video", "audio"]
+				},
+				{
+					id: "quick-clip-page",
+					title: "Quick clip to Obsidian",
+					contexts: ["page", "selection", "image", "video", "audio"]
+				},
+				{
+					id: "batch-clip-all-tabs",
+					title: "Clip all tabs to Obsidian",
+					contexts: ["page", "selection"]
 				},
 				// {
 				// 	id: "toggle-reader",
@@ -474,6 +541,19 @@ const debouncedUpdateContextMenu = debounce(async (tabId: number) => {
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
 	if (info.menuItemId === "open-obsidian-clipper") {
 		browser.action.openPopup();
+	} else if (info.menuItemId === "quick-clip-page" && tab && tab.id) {
+		await loadSettings();
+		try {
+			await performDirectClip(tab.id, generalSettings.showClipNotifications);
+		} catch (error) {
+			console.error('Quick clip from context menu failed:', error);
+		}
+	} else if (info.menuItemId === "batch-clip-all-tabs") {
+		try {
+			await batchClipAllTabs(true);
+		} catch (error) {
+			console.error('Batch clip from context menu failed:', error);
+		}
 	} else if (info.menuItemId === "enter-highlighter" && tab && tab.id) {
 		await setHighlighterMode(tab.id, true);
 	} else if (info.menuItemId === "exit-highlighter" && tab && tab.id) {
@@ -646,6 +726,126 @@ async function injectReaderScript(tabId: number) {
 	} catch (error) {
 		console.error('Error injecting reader script:', error);
 		return false;
+	}
+}
+
+/**
+ * Performs a direct clip of a tab without opening the popup
+ * @param tabId - The ID of the tab to clip
+ * @param showNotification - Whether to show a notification after clipping
+ */
+async function performDirectClip(tabId: number, showNotification: boolean = true): Promise<void> {
+	try {
+		// Ensure content script is loaded
+		await ensureContentScriptLoadedInBackground(tabId);
+
+		// Get tab info
+		const tab = await browser.tabs.get(tabId);
+		if (!tab.url || !isValidUrl(tab.url) || isBlankPage(tab.url)) {
+			throw new Error('Cannot clip this page');
+		}
+
+		// Load settings and templates
+		await loadSettings();
+		const templates = await loadTemplates();
+		if (!templates || templates.length === 0) {
+			throw new Error('No templates available');
+		}
+
+		// Use the first template as default
+		const template = templates[0];
+
+		// Extract page content
+		const extractedContent = await extractPageContent(tabId);
+		if (!extractedContent) {
+			throw new Error('Failed to extract page content');
+		}
+
+		// Initialize page content with variables
+		const initialized = await initializePageContent(
+			extractedContent.content,
+			extractedContent.selectedHtml,
+			extractedContent.extractedContent,
+			tab.url,
+			extractedContent.schemaOrgData,
+			extractedContent.fullHtml,
+			extractedContent.highlights,
+			extractedContent.title,
+			extractedContent.author,
+			extractedContent.description,
+			extractedContent.favicon,
+			extractedContent.image,
+			extractedContent.published,
+			extractedContent.site,
+			extractedContent.wordCount,
+			extractedContent.metaTags
+		);
+		const variables = initialized.currentVariables;
+
+		// Compile note name
+		const noteName = await compileTemplate(tabId, template.noteNameFormat, variables, tab.url);
+
+		// Compile note content
+		const noteContent = await compileTemplate(tabId, template.noteContentFormat, variables, tab.url);
+
+		// Generate frontmatter
+		const frontmatter = await generateFrontmatter(template.properties || []);
+		const fileContent = frontmatter + noteContent;
+
+		// Determine vault and path
+		const vault = template.vault || (generalSettings.vaults.length > 0 ? generalSettings.vaults[0] : '');
+		const path = template.path || '';
+
+		// Save to Obsidian
+		await saveToObsidian(fileContent, noteName, path, vault, template.behavior);
+
+		// Update stats
+		await incrementStat('addToObsidian', vault, path, tab.url, extractedContent.title);
+
+		// Show notification if enabled
+		if (showNotification && generalSettings.showClipNotifications) {
+			browser.notifications.create({
+				type: 'basic',
+				iconUrl: browser.runtime.getURL('icon-128.png'),
+				title: 'Clipped to Obsidian',
+				message: `"${extractedContent.title || noteName}" has been saved to ${vault || 'your vault'}`
+			});
+		}
+
+		// Send visual feedback to content script
+		try {
+			await browser.tabs.sendMessage(tabId, {
+				action: 'showClipFeedback',
+				success: true
+			});
+		} catch (error) {
+			// Ignore errors if content script can't receive the message
+			console.log('Could not send visual feedback to content script');
+		}
+	} catch (error) {
+		console.error('Error performing direct clip:', error);
+
+		// Show error notification
+		if (showNotification && generalSettings.showClipNotifications) {
+			browser.notifications.create({
+				type: 'basic',
+				iconUrl: browser.runtime.getURL('icon-128.png'),
+				title: 'Clip Failed',
+				message: error instanceof Error ? error.message : 'Failed to clip page'
+			});
+		}
+
+		// Send visual feedback for error
+		try {
+			await browser.tabs.sendMessage(tabId, {
+				action: 'showClipFeedback',
+				success: false
+			});
+		} catch (e) {
+			// Ignore
+		}
+
+		throw error;
 	}
 }
 

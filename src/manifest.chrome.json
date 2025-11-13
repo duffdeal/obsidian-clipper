@@ -10,6 +10,7 @@
 		"clipboardWrite",
 		"commands",
 		"contextMenus",
+		"notifications",
 		"sidePanel",
 		"storage",
 		"scripting"
@@ -68,6 +69,13 @@
 				"mac": "Alt+Shift+O"
 			},
 			"description": "__MSG_commandQuickClip__"
+		},
+		"batch_clip_all": {
+			"suggested_key": {
+				"default": "Ctrl+Shift+A",
+				"mac": "Command+Shift+A"
+			},
+			"description": "__MSG_commandBatchClipAll__"
 		},
 		"toggle_highlighter": {
 			"suggested_key": {

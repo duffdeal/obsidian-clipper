@@ -37,7 +37,11 @@ export let generalSettings: Settings = {
 	},
 	history: [],
 	ratings: [],
-	saveBehavior: 'addToObsidian'
+	saveBehavior: 'addToObsidian',
+	quickClipMode: 'popup',
+	showClipNotifications: true,
+	batchClipMode: 'separate',
+	batchProcessingDelay: 100
 };
 
 export function setLocalStorage(key: string, value: any): Promise<void> {
@@ -56,6 +60,8 @@ interface StorageData {
 		silentOpen?: boolean;
 		openBehavior?: boolean | 'popup' | 'embedded';
 		saveBehavior?: 'addToObsidian' | 'copyToClipboard' | 'saveFile';
+		quickClipMode?: 'popup' | 'direct';
+		showClipNotifications?: boolean;
 	};
 	vaults?: string[];
 	highlighter_settings?: {
@@ -77,6 +83,10 @@ interface StorageData {
 		interpreterEnabled?: boolean;
 		interpreterAutoRun?: boolean;
 		defaultPromptContext?: string;
+	};
+	batch_settings?: {
+		batchClipMode?: 'separate' | 'combined';
+		batchProcessingDelay?: number;
 	};
 	property_types?: PropertyType[];
 	stats?: {
@@ -129,6 +139,10 @@ export async function loadSettings(): Promise<Settings> {
 		},
 		history: [],
 		ratings: [],
+		quickClipMode: 'popup',
+		showClipNotifications: true,
+		batchClipMode: 'separate',
+		batchProcessingDelay: 100
 	};
 
 	// Update migration version if needed
@@ -153,8 +167,8 @@ export async function loadSettings(): Promise<Settings> {
 		betaFeatures: data.general_settings?.betaFeatures ?? defaultSettings.betaFeatures,
 		legacyMode: data.general_settings?.legacyMode ?? defaultSettings.legacyMode,
 		silentOpen: data.general_settings?.silentOpen ?? defaultSettings.silentOpen,
-		openBehavior: typeof data.general_settings?.openBehavior === 'boolean' 
-			? (data.general_settings.openBehavior ? 'embedded' : 'popup') 
+		openBehavior: typeof data.general_settings?.openBehavior === 'boolean'
+			? (data.general_settings.openBehavior ? 'embedded' : 'popup')
 			: (data.general_settings?.openBehavior ?? defaultSettings.openBehavior),
 		highlighterEnabled: data.highlighter_settings?.highlighterEnabled ?? defaultSettings.highlighterEnabled,
 		alwaysShowHighlights: data.highlighter_settings?.alwaysShowHighlights ?? defaultSettings.alwaysShowHighlights,
@@ -176,7 +190,11 @@ export async function loadSettings(): Promise<Settings> {
 		stats: data.stats || defaultSettings.stats,
 		history: data.history || defaultSettings.history,
 		ratings: data.ratings || defaultSettings.ratings,
-		saveBehavior: data.general_settings?.saveBehavior ?? defaultSettings.saveBehavior
+		saveBehavior: data.general_settings?.saveBehavior ?? defaultSettings.saveBehavior,
+		quickClipMode: data.general_settings?.quickClipMode ?? defaultSettings.quickClipMode,
+		showClipNotifications: data.general_settings?.showClipNotifications ?? defaultSettings.showClipNotifications,
+		batchClipMode: data.batch_settings?.batchClipMode ?? defaultSettings.batchClipMode,
+		batchProcessingDelay: data.batch_settings?.batchProcessingDelay ?? defaultSettings.batchProcessingDelay
 	};
 
 	generalSettings = loadedSettings;
@@ -198,6 +216,8 @@ export async function saveSettings(settings?: Partial<Settings>): Promise<void> 
 			silentOpen: generalSettings.silentOpen,
 			openBehavior: generalSettings.openBehavior,
 			saveBehavior: generalSettings.saveBehavior,
+			quickClipMode: generalSettings.quickClipMode,
+			showClipNotifications: generalSettings.showClipNotifications,
 		},
 		highlighter_settings: {
 			highlighterEnabled: generalSettings.highlighterEnabled,
@@ -211,6 +231,10 @@ export async function saveSettings(settings?: Partial<Settings>): Promise<void> 
 			interpreterEnabled: generalSettings.interpreterEnabled,
 			interpreterAutoRun: generalSettings.interpreterAutoRun,
 			defaultPromptContext: generalSettings.defaultPromptContext
+		},
+		batch_settings: {
+			batchClipMode: generalSettings.batchClipMode,
+			batchProcessingDelay: generalSettings.batchProcessingDelay
 		},
 		property_types: generalSettings.propertyTypes,
 		reader_settings: {
